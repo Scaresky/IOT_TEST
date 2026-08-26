@@ -7,6 +7,7 @@ srcDirs:
   - Core
   - Drivers
   - Hardwares
+  - Display
 virtualFolder:
   name: <virtual_root>
   files: []
@@ -30,6 +31,9 @@ targets:
         - Drivers/CMSIS/Include
         - Hardwares
         - Hardwares/cjson
+        - Display
+        - Display/u8g2
+        - Display/delay
       libList: []
     excludeList: []
     settings:

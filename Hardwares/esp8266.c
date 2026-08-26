@@ -4,7 +4,11 @@
 #include "stdio.h"
 #include "cJSON.h"
 #include "stdlib.h"
-
+#include "main.h"
+#include "adc.h"
+#include "tim.h"
+#include "u8g2.h"
+#include "display.h"
 
 #define PC_UART huart2
 #define ESP_UART huart3
@@ -28,6 +32,8 @@ uint8_t ESP_BUF[256];
 uint8_t PC_BUF[32];
 int flag = 0;
 char arr[256];
+int adc_state = 0; 
+int light;
 
 
 void Receive_IT_Init()
@@ -42,7 +48,7 @@ void Esp_ConnectAP()
     HAL_UART_Transmit(&ESP_UART,(uint8_t*)"AT+CWMODE=1,0\r\n",15,100);
     HAL_Delay(100);
     HAL_UART_Transmit(&ESP_UART,(uint8_t*)"AT+CWJAP=\"NOX\",\"12345678\"\r\n",27,100);
-    HAL_Delay(3000);
+    HAL_Delay(2000);
     HAL_UART_Transmit(&ESP_UART,(uint8_t*)"AT+CWSTATE?\r\n",13,100);
     HAL_Delay(100);
 }
@@ -62,7 +68,7 @@ void MQTT_Init()
 
     sprintf(MQTT_BUF,"AT+MQTTCONN=0,\"%s\",%d,1\r\n",MQTT_HOST,MQTT_PORT);
     HAL_UART_Transmit(&ESP_UART,(uint8_t*)MQTT_BUF,strlen(MQTT_BUF),100);
-    HAL_Delay(3000);
+    HAL_Delay(2000);
     memset(MQTT_BUF,0,strlen(MQTT_BUF));
 
     sprintf(MQTT_BUF,"AT+MQTTSUB=0,\"%s\",0\r\n",MQTT_TOPIC);
@@ -81,7 +87,7 @@ void MQTT_PUBRAW(char *data)
 {
     sprintf(MQTT_BUF,"AT+MQTTPUBRAW=0,\"%s\",%d,0,0\r\n",MQTT_POST,strlen(data));
     HAL_UART_Transmit_DMA(&ESP_UART,(uint8_t*)MQTT_BUF,strlen(MQTT_BUF));
-    HAL_Delay(100);
+    HAL_Delay(1000);
     HAL_UART_Transmit_DMA(&ESP_UART,(uint8_t*)data,strlen(data));
     HAL_Delay(100);
     memset(MQTT_BUF,0,strlen(MQTT_BUF));
@@ -105,7 +111,6 @@ void ESP_Function_Handler(char *id, char *value, char *remark)
         char *pub = cJSON_PrintUnformatted(array);
         MQTT_PUBRAW(pub);
         free(pub);
-        cJSON_Delete(json);
         cJSON_Delete(array);
     }
 }
@@ -145,10 +150,6 @@ void ESP_RECV_Handler(char *data)
         cJSON *remark = cJSON_GetObjectItem(item, "remark");
 
         ESP_Function_Handler(id->valuestring, value->valuestring, remark->valuestring);
-        cJSON_Delete(id);
-        cJSON_Delete(value);
-        cJSON_Delete(remark);
-        cJSON_Delete(item);
     }
     cJSON_Delete(json_array);
 }
@@ -194,6 +195,36 @@ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart)
 }
 
 
+void Upload_Adc()
+{
+        HAL_ADC_Start(&hadc1);
+        HAL_Delay(1);
+        uint32_t value = HAL_ADC_GetValue(&hadc1);
+
+        light = 10000 - (value * 5) / 2;
+
+        cJSON *array = cJSON_CreateArray();
+        cJSON *json = cJSON_CreateObject();
+
+        cJSON_AddItemToObject(json, "id", cJSON_CreateString("brightness"));
+        cJSON_AddNumberToObject(json, "value", light);
+        cJSON_AddItemToArray(array, json);
+        char *pub = cJSON_PrintUnformatted(array);
+        MQTT_PUBRAW(pub);
+        free(pub);
+        cJSON_Delete(array);
+}
+
+
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+ if(htim == &htim2)
+ {
+    adc_state = 1;
+ }
+}
+
+
 void Esp_Init()
 {
     Receive_IT_Init();
@@ -209,6 +240,15 @@ void Esp_Init()
             ESP_RECV_Handler(arr);
             flag = 0;
             memset(arr,0,256);
+        }
+        else if(adc_state == 1)
+        {
+            Upload_Adc();
+            char str[30] = "";
+            sprintf(str, "BRI: %d cd/m", light);
+            u8g2_DrawStr(&u8g2, 0, 30, str);
+            u8g2_SendBuffer(&u8g2);
+            adc_state = 0;
         }
     }
 }
